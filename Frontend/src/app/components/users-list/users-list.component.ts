@@ -23,7 +23,6 @@ export class UsersList {
   displayedColumns = [
     'action',
     'role',
-    'email',
     'education',
     'job',
     'dateOfBirth',
@@ -47,23 +46,23 @@ export class UsersList {
         ),
     });
   }
-  public editUser(id: number): void {
-    this.router.navigate(['/mainlayout/createuser', id]);
+  public editUser(targetUserId: string): void {
+    this.router.navigate(['/mainlayout/createuser', targetUserId]);
   }
-  public deleteUsers(id: number): void {
-    if (confirm('Are you sure you want to delete the user?')) this.handleDelete(id);
+  public deleteUsers(targetUserId: string): void {
+    if (confirm('Are you sure you want to delete the user?')) this.handleDelete(targetUserId);
   }
-  public assignRole(id: number): void {
-    this.router.navigate(['/mainlayout/assignmentrole', id]);
+  public assignRole(targetUserId: string): void {
+    this.router.navigate(['/mainlayout/assignmentrole', targetUserId]);
   }
   public searchUsers(nationalId: string) {
     if (nationalId.trim()) this.handleSearch(nationalId);
     else this.readUsers();
   }
-  private handleDelete(id: number) {
-    this.userService.deleteUser(id).subscribe({
+  private handleDelete(targetUserId: string) {
+    this.userService.deleteUser(targetUserId).subscribe({
       next: () => {
-        this.userList.update((users) => users.filter((user) => user.id != id));
+        this.userList.update((users) => users.filter((user) => user.id != targetUserId));
         this.notificationService.showNotification('User successfully deleted.');
       },
       error: (err) => {

@@ -24,7 +24,7 @@ export const routes: Routes = [
           ),
       },
       {
-        path: 'createuser/:id',
+        path: 'createuser/:targetUserId',
         loadComponent: () =>
           import('./components/user-create/user-create.component').then(
             (component) => component.UserCreate,
@@ -38,7 +38,7 @@ export const routes: Routes = [
           ),
       },
       {
-        path: 'assignmentrole/:id',
+        path: 'assignmentrole/:targetUserId',
         loadComponent: () =>
           import('./components/assignment-role/assignment-role.component').then(
             (component) => component.AssignmentRole,

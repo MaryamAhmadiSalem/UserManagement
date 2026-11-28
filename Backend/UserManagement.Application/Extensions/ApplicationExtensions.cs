@@ -9,7 +9,7 @@ namespace UserManagement.Application.Extensions
     {
         public static IServiceCollection AddApplication(this IServiceCollection services)
         {
-            services.AddValidatorsFromAssemblyContaining<UserModelValidator>();
+            services.AddValidatorsFromAssemblyContaining<UserValidator>();
             services.AddValidatorsFromAssemblyContaining<RegisterValidator>();
             services.AddValidatorsFromAssemblyContaining<LoginValidator>();
             services.AddAutoMapper(cfg => { }, typeof(UserMappingProfile));

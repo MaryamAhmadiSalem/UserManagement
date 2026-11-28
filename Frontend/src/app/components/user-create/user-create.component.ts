@@ -39,7 +39,7 @@ export class UserCreate {
   rightColumn = ['firstName', 'nationalId', 'job'];
   leftColumn = ['lastName', 'dateOfBirth'];
 
-  dropDownItems = ['', 'Diploma', 'Associate', 'Bachelor', 'Master', 'Phd'];
+  dropDownItems = ['Diploma', 'Associate', 'Bachelor', 'Master', 'Phd'];
 
   userForm: FormGroup = new FormGroup({
     firstName: new FormControl<string>('', [Validators.required, Validators.maxLength(50)]),
@@ -51,11 +51,10 @@ export class UserCreate {
     dateOfBirth: new FormControl<string>('', [Validators.required]),
     job: new FormControl<string>('', [Validators.required, Validators.maxLength(100)]),
     education: new FormControl<string>('', [Validators.required]),
-    email: new FormControl<string>('', [Validators.required, Validators.email]),
   });
 
   maxDate = '2005-12-31';
-  id: number | null = null;
+  id: string | null = null;
   isActive = signal<boolean>(true);
   private userService = inject(UserService);
   private activatedRoute = inject(ActivatedRoute);
@@ -80,11 +79,10 @@ export class UserCreate {
   }
 
   private handleGetUserById() {
-    const id = this.activatedRoute.snapshot.paramMap.get('id');
-    if (id !== null) {
-      const userId = Number(id);
-      this.id = userId;
-      this.userService.getUserById(userId).subscribe({
+    const targetUserId = this.activatedRoute.snapshot.paramMap.get('targetUserId');
+    if (targetUserId !== null) {
+      this.id = targetUserId;
+      this.userService.getUserById(targetUserId).subscribe({
         next: (respons) => this.userForm.patchValue(respons),
         error: (err) => {
           if (err.status === 403)
@@ -123,11 +121,7 @@ export class UserCreate {
       });
   }
   private handleErrorResult(err: HttpErrorResponse) {
-    if (err.error.includes('NationalIdAndEmail'))
-      this.notificationService.showNotification('The NationalID and Email cannot be duplicates.');
-    else if (err.error.includes('Email'))
-      this.notificationService.showNotification('The email cannot be duplicates.');
-    else if (err.error.includes('NationalId'))
+    if (err.error.includes('NationalId'))
       this.notificationService.showNotification('The NationalID cannot be duplicates.');
     else if (err.error.includes('ExsistAccount'))
       this.notificationService.showNotification('A user account cannot have two owners.');

@@ -8,8 +8,9 @@ namespace UserManagement.Application.Validators
         public RegisterValidator()
         {
             RuleFor(u => u.Email).NotEmpty().EmailAddress();
-            RuleFor(u => u.Password).NotEmpty().Matches(@"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).{10}$");
-            RuleFor(u => u.ConfirmPassword).NotEmpty().Equal(u=>u.Password);
+            RuleFor(u => u.Password).NotEmpty().Matches(@"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9])")
+                .MinimumLength(8).MaximumLength(15);
+            RuleFor(u => u.ConfirmPassword).NotEmpty().Equal(u => u.Password);
         }
     }
 }

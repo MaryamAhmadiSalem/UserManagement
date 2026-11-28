@@ -11,6 +11,7 @@ using UserManagement.Application.Interfaces;
 using UserManagement.Configuration;
 using UserManagement.Configuration.Authorization;
 using UserManagement.Configuration.Extensions;
+using UserManagement.Domain;
 using UserManagement.Endpoints;
 using UserManagement.Infrastructure;
 using UserManagement.Infrastructure.Repository;
@@ -34,12 +35,11 @@ builder.Services.AddDbContext<AppDbContext>((ServiceProvider, options) =>
 
 builder.Services.AddApplication();
 
-builder.Services.AddIdentityCore<IdentityUser>().AddRoles<IdentityRole>().AddEntityFrameworkStores<AppDbContext>();
+builder.Services.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole>().AddEntityFrameworkStores<AppDbContext>();
 
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<ITokenService, TokenService>();
-builder.Services.AddScoped<ITokenBlackListService, TokenBlackListService>();
 builder.Services.AddScoped<IdentitySeeder>();
 
 builder.Services.AddValidation();
@@ -53,7 +53,11 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AngularFrontend", policy =>
     {
         policy
-            .WithOrigins("http://localhost:4200")
+            .WithOrigins(
+                "http://localhost:4200",
+                "http://localhost:8080",
+                "http://127.0.0.1:8080"
+            )
             .AllowAnyHeader()
             .AllowAnyMethod();
     });
@@ -61,7 +65,6 @@ builder.Services.AddCors(options =>
 builder.Services.AddAuthentication()
     .AddJwtBearer(option =>
         {
-            //option.MapInboundClaims = false;
             option.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,
@@ -79,12 +82,11 @@ builder.Services.AddAuthentication()
             {
                 OnTokenValidated = async context =>
                 {
-                    var tokenBlackListService = context.HttpContext.RequestServices.GetRequiredService<ITokenBlackListService>();
-                    //var claims = context.Principal?.Claims;
+                    var userRepository = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
                     var jti = context.Principal?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
                     //var jti = context.HttpContext.User.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
-                    var isTokenExist = await tokenBlackListService.IsTokenBlackList(jti!);
-                    if (isTokenExist)
+                    var isTokenExist = await userRepository.GetUserTokenByJti(jti!);
+                    if (isTokenExist == null || isTokenExist.RevokedAt != null)
                         context.Fail("Token has been revoked");
                 }
             };
@@ -137,10 +139,10 @@ app.UseAuthorization();
 
 app.MapUserEndpoints();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
+//if (app.Environment.IsDevelopment())
+//{
+app.UseSwagger();
+app.UseSwaggerUI();
+
 
 app.Run();

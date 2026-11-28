@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using UserManagement.Domain;
 using UserManagement.Configuration.Authorization;
 
 namespace UserManagement.Configuration
@@ -9,10 +10,10 @@ namespace UserManagement.Configuration
     public class IdentitySeeder
     {
         private readonly RoleManager<IdentityRole> _roleManager;
-        private readonly UserManager<IdentityUser> _userManager;
+        private readonly UserManager<ApplicationUser> _userManager;
         private readonly IOptions<InitialManagerSetting> _managerSetting;
         public IdentitySeeder(RoleManager<IdentityRole> roleManager,
-            UserManager<IdentityUser> userManager,
+            UserManager<ApplicationUser> userManager,
             IOptions<InitialManagerSetting> initialManagerSetting)
         {
             _roleManager = roleManager;
@@ -41,7 +42,7 @@ namespace UserManagement.Configuration
             var existManager = await _userManager.FindByEmailAsync(_managerSetting.Value.Email);
             if (existManager == null)
             {
-                var manager = new IdentityUser
+                var manager = new ApplicationUser
                 {
                     UserName = _managerSetting.Value.Email,
                     Email = _managerSetting.Value.Email

@@ -37,7 +37,9 @@ export class Register {
       email: new FormControl('', [Validators.required, Validators.email]),
       password: new FormControl('', [
         Validators.required,
-        Validators.pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).{10}$/),
+        Validators.pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9])/),
+        Validators.minLength(8),
+        Validators.maxLength(15),
       ]),
       confirmPassword: new FormControl('', [Validators.required]),
     },
@@ -48,8 +50,7 @@ export class Register {
   loginForm: FormGroup = new FormGroup({
     email: new FormControl('', [Validators.required, Validators.email]),
     password: new FormControl('', [
-      Validators.required,
-      Validators.pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).{10}$/),
+      Validators.required
     ]),
   });
   public onRegister(): void {

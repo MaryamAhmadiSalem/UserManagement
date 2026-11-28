@@ -94,24 +94,6 @@
         }
       </div>
     </div>
-    <div class="userEmail iconBox">
-      <label>email<span style="color: #f7745a"> *</span></label>
-      <svg lucideMail style="margin-top: 37px"></svg>
-      <input
-        class="formBox"
-        style="width: 100%"
-        placeholder="Enter your email"
-        type="email"
-        formControlName="email"
-      />
-      @if (userForm.controls['email'].invalid && userForm.controls['email'].touched) {
-        @if (userForm.controls['email'].hasError('email')) {
-          <small>The entered email is not valid.</small>
-        } @else {
-          <small>Entering an email address is required.</small>
-        }
-      }
-    </div>
     <div class="notification iconBox">
       <svg lucideInfo style="margin-top: -2px"></svg>
       <span>Fields marked with an asterisk (*) are mandatory.</span>

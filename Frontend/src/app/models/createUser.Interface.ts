@@ -5,5 +5,4 @@ interface ICreateUser {
   dateOfBirth: string;
   job: string;
   education: string;
-  email: string;
 }

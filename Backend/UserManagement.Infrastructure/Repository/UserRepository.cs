@@ -1,4 +1,6 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using AutoMapper;
+using Microsoft.EntityFrameworkCore;
+using UserManagement.Application.DTO;
 using UserManagement.Application.Interfaces;
 using UserManagement.Domain;
 
@@ -7,72 +9,94 @@ namespace UserManagement.Infrastructure.Repository
     public class UserRepository : IUserRepository
     {
         private readonly AppDbContext _db;
-        public UserRepository(AppDbContext db)
+        private readonly IMapper _mapper;
+        public UserRepository(AppDbContext db, IMapper mapper)
         {
             _db = db;
+            _mapper = mapper;
         }
-        public async Task<UserInformation> Add(UserInformation userInfo)
+        public async Task<ApplicationUser> Add(ApplicationUser userInfo)
         {
             _db.Users.Add(userInfo);
             await _db.SaveChangesAsync();
             return userInfo;
         }
-        public Task<List<UserInformation>> GetAll()
+        public Task<List<ApplicationUser>> GetAll()
         {
             return _db.Users.AsNoTracking().ToListAsync();
         }
 
-        public Task<UserInformation?> GetById(int id)
+        public Task<ApplicationUser?> GetById(string id)
         {
             return _db.Users.SingleOrDefaultAsync(u => u.Id == id);
         }
 
-        public Task<UserInformation?> GetByNationalId(string nationalId)
+        public Task<ApplicationUser?> GetByNationalId(string nationalId)
         {
             return _db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.NationalId == nationalId);
         }
 
-        public async Task<UserInformation> Update(UserInformation userInfo)
+        public async Task<ApplicationUser> Update(ApplicationUser userInfo)
         {
             await _db.SaveChangesAsync();
             return userInfo;
         }
-        //public async Task Delete(UserInformation user)
-        //{
-        //    _db.Users.Remove(user);
-        //    await _db.SaveChangesAsync();
-        //}
-        public Task<bool> ExistsByNationalId(string nationalId, int? id)
+        public Task<bool> ExistsByNationalId(string nationalId, string? id)
         {
-            return _db.Users.AnyAsync(u =>
-            u.NationalId == nationalId &&
-            (id == null || u.Id != id));
+            return _db.Users.AnyAsync(u => u.NationalId == nationalId && u.Id != id);
         }
-        public Task<bool> ExistsByEmail(string email, int? id)
+        public async Task<List<UserListDto>> GetUsersWithRoles()
         {
-            return _db.Users.AnyAsync(u =>
-            u.Email == email &&
-            (id == null || u.Id != id));
+            var usersWithRoles = await (
+                from user in _db.Users
+                join userRole in _db.UserRoles
+                    on user.Id equals userRole.UserId
+                join role in _db.Roles
+                    on userRole.RoleId equals role.Id
+                select new
+                {
+                    User = user,
+                    Role = role.Name
+                }
+            ).ToListAsync();
+
+            var result = usersWithRoles.Select(item =>
+            {
+                var dto = _mapper.Map<UserListDto>(item.User);
+                dto.Role = item.Role ?? "Unknown";
+                return dto;
+            }).ToList();
+
+            return result;
         }
-        public Task<bool> ExistsByUserId(string userId)
+
+
+        public async Task AddUserToken(ApplicationUserToken userToken)
         {
-            return _db.Users.AnyAsync(u => u.UserId == userId);
-        }
-        public async Task AddRefreshToken(RefreshToken refreshToken)
-        {
-            await _db.RefreshTokens.AddAsync(refreshToken);
+            _db.UserTokens.Add(userToken);
             await _db.SaveChangesAsync();
         }
-        public async Task<RefreshToken?> ExistRefreshToken(string tokenHash)
+        public async Task<ApplicationUserToken?> GetUserTokenBySessionId(Guid sessionId)
         {
-            return await _db.RefreshTokens.SingleOrDefaultAsync(x=>x.Token == tokenHash);
+            return await _db.UserTokens.SingleOrDefaultAsync(t => t.SessionId == sessionId);
         }
-        public async Task RevokeRefreshToken(string tokenHash)
+        public async Task<ApplicationUserToken?> GetUserTokenByJti(string accessTokenJti)
         {
-            var refreshToken = await ExistRefreshToken(tokenHash);
-            if (refreshToken == null) return;
-            refreshToken.Revoked = DateTimeOffset.UtcNow;  
+            return await _db.UserTokens.SingleOrDefaultAsync(t => t.AccessTokenJti == accessTokenJti);
+        }
+        public async Task<ApplicationUserToken?> GetUserTokenByRefreshTokenHash(string refreshTokenHash)
+        {
+            return await _db.UserTokens.SingleOrDefaultAsync(t=>t.Value == refreshTokenHash);
+        }
+        public async Task SaveChangesAsync()
+        {
             await _db.SaveChangesAsync();
+        }
+        public async Task RevokeUserToken(ApplicationUserToken userToken)
+        {
+            if (userToken.RevokedAt != null) return;
+            userToken.RevokedAt = DateTimeOffset.UtcNow;
+            await SaveChangesAsync();
         }
     }
 }

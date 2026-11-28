@@ -5,6 +5,7 @@ using Microsoft.IdentityModel.Tokens;
 using UserManagement.Application.Interfaces;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
+using UserManagement.Application.DTO;
 
 namespace UserManagement.Infrastructure.Services
 {
@@ -23,12 +24,14 @@ namespace UserManagement.Infrastructure.Services
             _issuer = _configuration["Jwt:Issuer"]!;
             _audience = _configuration["Jwt:Audience"]!;
         }
-        public string GenerateToken(string userId, IEnumerable<Claim> claims)
+
+        public GeneratedAccessTokenDto GenerateAccessToken(string userId, IEnumerable<Claim> claims)
         {
+            var jti = Guid.NewGuid().ToString();
             var claim = new List<Claim>
             {
                 new Claim(ClaimTypes.NameIdentifier, userId),
-                new Claim(JwtRegisteredClaimNames.Jti,Guid.NewGuid().ToString())
+                new Claim(JwtRegisteredClaimNames.Jti, jti)
             };
             claim.AddRange(claims);
             var generateToken = new JwtSecurityToken(
@@ -38,9 +41,16 @@ namespace UserManagement.Infrastructure.Services
                expires: DateTime.UtcNow.AddMinutes(30),
                signingCredentials: _credentials
             );
-            var tokenHandeler = new JwtSecurityTokenHandler();
-            return tokenHandeler.WriteToken(generateToken);
+            var tokenHandler = new JwtSecurityTokenHandler();
+            var accessToken = tokenHandler.WriteToken(generateToken);
+
+            return new GeneratedAccessTokenDto
+            {
+                AccessToken = accessToken,
+                Jti = jti
+            };
         }
+
         public string GenerateRefreshToken()
         {
             var randomBytes = new byte[64];

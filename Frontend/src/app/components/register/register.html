@@ -17,8 +17,8 @@
                 item.label === 'password' && registerForm.controls[item.label].hasError('pattern')
               ) {
                 <br /><small
-                  >The password must be exactly 10 characters long and include numbers, uppercase
-                  and lowercase letters, and symbols.</small
+                  >The password must be between 8 and 15 characters long and include numbers,
+                  uppercase and lowercase letters, and special characters.</small
                 >
               } @else if (
                 item.label === 'email' && registerForm.controls[item.label].hasError('email')
@@ -48,16 +48,7 @@
           @for (item of loginLabels; track item.label) {
             <input [type]="item.type" [placeholder]="item.label" [formControlName]="item.label" />
             @if (loginForm.controls[item.label].invalid && loginForm.controls[item.label].touched) {
-              @if (
-                item.label === 'password' && loginForm.controls[item.label].hasError('pattern')
-              ) {
-                <br /><small
-                  >The password must be exactly 10 characters long and include numbers, uppercase
-                  and lowercase letters, and symbols.</small
-                >
-              } @else if (
-                item.label === 'email' && loginForm.controls[item.label].hasError('email')
-              ) {
+              @if (item.label === 'email' && loginForm.controls[item.label].hasError('email')) {
                 <br /><small>The email format is not valid.</small>
               } @else {
                 <br /><small>Entering the {{ item.label }} is required</small>

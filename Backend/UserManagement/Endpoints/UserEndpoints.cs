@@ -1,5 +1,4 @@
-﻿using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using UserManagement.Application.DTO;
 using UserManagement.Application.Interfaces;
 
@@ -9,52 +8,54 @@ namespace UserManagement.Endpoints
     {
         public static void MapUserEndpoints(this IEndpointRouteBuilder app)
         {
-            app.MapPost("/api/users", async (IUserService service, CreateUserDto dto, HttpContext httpContext) =>
+            app.MapPost("/api/users", async (IUserService service, UserDto dto, HttpContext httpContext) =>
             {
-                var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                var user = await service.CreateUser(dto, userId!);
+                var requestingUserId = GetRequestingUserId(httpContext);
+                var user = await service.CreateUser(dto, requestingUserId!);
                 if (user.IsSuccess)
                     return Results.Created($"/api/users/{user.Data?.Id}", user.Data);
-                if (user.Error!.Any(e => e is "NationalId" or "Email" or "NationalIdAndEmail"))
+                if (user.Error!.Any(e => e is "NationalId"))
                     return Results.Conflict(user.Error);
                 return Results.BadRequest(user.Error);
             }).RequireAuthorization();
 
             app.MapGet("/api/users", async (IUserService service, HttpContext httpContext) =>
             {
-                var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                var userInfo = await service.ReadAllUser(userId!);
-                return Results.Ok(userInfo.Data);
-            }).RequireAuthorization("UserRead", "ReadAllUsers");
+                var requestingUserId = GetRequestingUserId(httpContext);
+                var requestingUserRole = httpContext.User.FindFirst(ClaimTypes.Role)?.Value;
 
-            app.MapGet("/api/users/{id}", async (IUserService service, int id, HttpContext httpContext) =>
+                var userInfo = await service.ReadAllUser(requestingUserId!, requestingUserRole!);
+                return Results.Ok(userInfo.Data);
+            }).RequireAuthorization("UserRead");
+
+            app.MapGet("/api/users/{targetUserId}", async (IUserService service, string targetUserId, HttpContext httpContext) =>
             {
-                var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                var user = await service.ReadOneUser(id, userId);
+                var requestingUserId = GetRequestingUserId(httpContext);
+                var user = await service.ReadOneUser(targetUserId, requestingUserId!);
                 if (user.IsSuccess) return Results.Ok(user.Data);
                 if (user.Error!.Contains("Forbidden")) return Results.Forbid();
                 return Results.NotFound();
             }).RequireAuthorization("UserRead");
 
-            app.MapPut("/api/users/{id}", async (IUserService service, CreateUserDto dto, int id, HttpContext httpContext) =>
+            app.MapPut("/api/users/{targetUserId}", async (IUserService service, UserDto dto, string targetUserId, HttpContext httpContext) =>
             {
-                var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                var user = await service.UpdateUser(dto, id, userId!);
+                var requestingUserId = GetRequestingUserId(httpContext);
+                var user = await service.UpdateUser(dto, targetUserId, requestingUserId!);
                 if (user.IsSuccess)
                     return Results.NoContent();
                 if (user.Error!.Contains("NotFound"))
                     return Results.NotFound("User is not found.");
-                if (user.Error!.Any(e => e is "NationalId" or "Email" or "NationalIdAndEmail"))
+                if (user.Error!.Any(e => e is "NationalId"))
                     return Results.Conflict(user.Error);
                 if (user.Error!.Contains("Forbidden"))
                     return Results.Forbid();
                 return Results.BadRequest(user.Error);
             }).RequireAuthorization("UserUpdate");
 
-            app.MapDelete("/api/users/{id}", async (IUserService service, int id, HttpContext httpContext) =>
+            app.MapDelete("/api/users/{targetUserId}", async (IUserService service, string targetUserId, HttpContext httpContext) =>
             {
-                var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                var user = await service.DeleteUser(id, userId!);
+                var requestingUserId = GetRequestingUserId(httpContext);
+                var user = await service.DeleteUser(targetUserId, requestingUserId!);
                 if (user.IsSuccess) return Results.NoContent();
                 if (user.Error!.Contains("Forbidden"))
                     return Results.Forbid();
@@ -63,8 +64,8 @@ namespace UserManagement.Endpoints
 
             app.MapGet("/api/users/search/{nationalId}", async (IUserService service, string nationalId, HttpContext httpContext) =>
             {
-                var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                var user = await service.GetByNationalId(nationalId, userId);
+                var requestingUserId = GetRequestingUserId(httpContext);
+                var user = await service.GetByNationalId(nationalId, requestingUserId!);
                 if (user.IsSuccess) return Results.Ok(user.Data);
                 if (user.Error!.Contains("Forbidden")) return Results.Forbid();
                 return Results.NotFound();
@@ -87,26 +88,12 @@ namespace UserManagement.Endpoints
                 return Results.BadRequest(login.Error);
             });
 
-            app.MapPost("/api/auth/logout", async (HttpContext httpContext, ITokenBlackListService tokenService, RefreshTokenDto dto, IUserService service) =>
+            app.MapPost("/api/auth/logout", async (RefreshTokenDto dto, IUserService service) =>
             {
-                var jti = httpContext.User.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
-                var expString = httpContext.User.FindFirst(JwtRegisteredClaimNames.Exp)?.Value;
-                var exp = DateTimeOffset.FromUnixTimeSeconds(long.Parse(expString!));
-                var isTokenAdd = await tokenService.AddTokenToDatabase(jti!, exp);
-                if (isTokenAdd)
-                {
-                    await service.TokenRevocation(dto);
-                    return Results.Ok();
-                }
-                return Results.NotFound();
+                var userTokenRevoked = await service.TokenRevocation(dto);
+                if(!userTokenRevoked.IsSuccess) return Results.Unauthorized();
+                return Results.Ok();
             }).RequireAuthorization();
-
-            app.MapPost("/api/auth/refresh-expired", async (RefreshTokenDto dto, IUserService service) =>
-            {
-                var tokenRevoked = await service.TokenRevocation(dto);
-                if (tokenRevoked) return Results.Ok();
-                return Results.Unauthorized();
-            });
 
             app.MapPost("/api/users/assign-role", async (AssignRoleDto dto, IUserService service) =>
             {
@@ -120,8 +107,13 @@ namespace UserManagement.Endpoints
                 var renewalToken = await service.TokenRenewal(dto);
                 if (renewalToken.IsSuccess) return Results.Ok(renewalToken.Data);
                 if (renewalToken.Error!.Contains("NotFound")) return Results.NotFound();
-                else return Results.Unauthorized();
+                return Results.Unauthorized();
             });
+        }
+        private static string? GetRequestingUserId(HttpContext httpContext)
+        {
+            var requestingUserId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            return requestingUserId;
         }
     }
 }

@@ -1,5 +1,7 @@
-﻿using System.Security.Claims;
+﻿using System.Data;
+using System.Security.Claims;
 using AutoMapper;
+using FluentValidation;
 using Microsoft.AspNetCore.Identity;
 using UserManagement.Application.DTO;
 using UserManagement.Application.Interfaces;
@@ -11,315 +13,369 @@ namespace UserManagement.Infrastructure.Services
 {
     public class UserService : IUserService
     {
-        private readonly UserManager<IdentityUser> _userManager;
+        private readonly UserManager<ApplicationUser> _userManager;
         private readonly IUserRepository _userRepository;
         private readonly IMapper _mapper;
-        private readonly UserModelValidator _validationsUserModel;
+        private readonly UserValidator _validationsUser;
         private readonly RegisterValidator _validationsRegister;
         private readonly LoginValidator _validationsLogin;
         private readonly ITokenService _tokenService;
         private readonly RoleManager<IdentityRole> _roleManager;
 
-        public UserService(UserManager<IdentityUser> userManager,
+        public UserService(UserManager<ApplicationUser> userManager,
             IUserRepository userRepository, IMapper mapper,
-            UserModelValidator validationsUserModel, RegisterValidator validationsRegister,
+            UserValidator validationsUser, RegisterValidator validationsRegister,
             LoginValidator validationsLogin, ITokenService tokenService, RoleManager<IdentityRole> roleManager
             )
         {
             _userManager = userManager;
             _userRepository = userRepository;
             _mapper = mapper;
-            _validationsUserModel = validationsUserModel;
+            _validationsUser = validationsUser;
             _validationsRegister = validationsRegister;
             _validationsLogin = validationsLogin;
             _tokenService = tokenService;
             _roleManager = roleManager;
         }
-        public async Task<ResultOfT<UserInformation>> CreateUser(CreateUserDto dto, string userId)
+        public async Task<ResultOfT<ApplicationUser>> CreateUser(UserDto dto, string requestinguserId)
         {
-            var validationsResult = await _validationsUserModel.ValidateAsync(dto);
-            if (!validationsResult.IsValid)
-            {
-                return UnsuccessfulResult<UserInformation>(
-                     validationsResult.Errors.Select(e => e.ErrorMessage).ToList()
-                );
-            }
-            var duplicateResult = await this.CheckingDuplicates(dto.NationalId, dto.Email, null);
+            var userAccount = await _userManager.FindByIdAsync(requestinguserId);
+            if (userAccount == null) return UnsuccessfulResult<ApplicationUser>(["NotFound"]);
+
+            var validationResult = await Validation(dto, _validationsUser);
+            if (!validationResult.IsSuccess)
+                return UnsuccessfulResult<ApplicationUser>(validationResult.Error!);
+
+            var duplicateResult = await this.CheckingDuplicates(dto.NationalId, requestinguserId);
             if (!duplicateResult.IsSuccess)
-                return UnsuccessfulResult<UserInformation>(duplicateResult.Error!);
-            var user = _mapper.Map<UserInformation>(dto);
-            user.UserId = userId;
-            var duplicateAccount = await _userRepository.ExistsByUserId(userId);
-            if (!duplicateAccount)
+                return UnsuccessfulResult<ApplicationUser>(duplicateResult.Error!);
+
+            _mapper.Map(dto, userAccount);
+            await _userRepository.Update(userAccount);
+
+            return SuccessfulResult(userAccount);
+        }
+        public async Task<ResultOfT<List<UserListDto>>> ReadAllUser(string requestinguserId, string requestingUserRole)
+        {
+            var usersList = new List<UserListDto>();
+            if (requestingUserRole == "Manager")
             {
-                var createUser = await _userRepository.Add(user);
-                return SuccessfulResult(createUser);
+                var allUsersInfo = await _userRepository.GetUsersWithRoles();
+                usersList.AddRange(allUsersInfo.Where(u => u.Role != "Manager"));
             }
-            return UnsuccessfulResult<UserInformation>(["ExsistAccount"]);
-        }
-        public async Task<ResultOfT<List<UserListDto>>> ReadAllUser(string userId)
-        {
-            var usersInfo = await _userRepository.GetAll();
-            var user = await _userManager.FindByIdAsync(userId);
-            if (user == null) return UnsuccessfulResult<List<UserListDto>>(["NotFound"]);
-            var roles = await _userManager.GetRolesAsync(user!);
-
-            if (!roles.Contains("Admin") && !roles.Contains("Manager"))
-                return UnsuccessfulResult<List<UserListDto>>(["Fail"]); 
-            var result = new List<UserListDto>();
-            foreach (var userInfo in usersInfo)
+            else if (requestingUserRole == "Admin")
             {
-                var identityUser = await _userManager.FindByIdAsync(userInfo.UserId);
-                if (identityUser == null)
-                    continue;
-                var userRoles = await _userManager.GetRolesAsync(identityUser);
-                if (roles.Contains("Admin") && !userRoles.Contains("User"))
-                    continue;
-                var userDto = _mapper.Map<UserListDto>(userInfo);
-                userDto.Role = userRoles.FirstOrDefault() ?? "Unknown";
-                result.Add(userDto);
+                var usersInfo = await _userRepository.GetUsersWithRoles();
+                usersList.AddRange(usersInfo.Where(u => u.Role == "User"));
             }
-            return SuccessfulResult<List<UserListDto>>(result);
+            else if (requestingUserRole == "User")
+            {
+                var user = await _userRepository.GetById(requestinguserId);
+                if (user == null) return UnsuccessfulResult<List<UserListDto>>(["NotFound"]);
+                var userInfo = _mapper.Map<UserListDto>(user);
+                userInfo.Role = requestingUserRole;
+                usersList.Add(userInfo);
+            }
+            return SuccessfulResult(usersList);
         }
-        public async Task<ResultOfT<UserInformation>> ReadOneUser(int id, string userId)
+        public async Task<ResultOfT<UserListDto>> ReadOneUser(string targetUserId, string requestingUserId)
         {
-            var targetUser = await _userRepository.GetById(id);
-            if (targetUser == null) return UnsuccessfulResult<UserInformation>(["NotFound"]);
+            var targetUser = await _userRepository.GetById(targetUserId);
+            if (targetUser == null) return UnsuccessfulResult<UserListDto>(["NotFound"]);
 
-            var permission = await CanManageUser(targetUser, userId);
-            if (!permission.IsSuccess)
-                return UnsuccessfulResult<UserInformation>(permission.Error!);
-
-            return SuccessfulResult(targetUser);
-        }
-        public async Task<Result> UpdateUser(CreateUserDto dto, int id, string userId)
-        {
-            var validationResult = await _validationsUserModel.ValidateAsync(dto);
-            if (!validationResult.IsValid)
-                return Unsuccessful(
-                      validationResult.Errors.Select(e => e.ErrorMessage).ToList()
-                );
-            var duplicateResult = await this.CheckingDuplicates(dto.NationalId, dto.Email, id);
-            if (!duplicateResult.IsSuccess)
-                return Unsuccessful(duplicateResult.Error!);
-
-            var targetUser = await _userRepository.GetById(id);
-            if (targetUser == null) return Unsuccessful(["NotFound"]);
-
-            var permission = await CanManageUser(targetUser, userId);
-            if (!permission.IsSuccess)
-                return Unsuccessful(permission.Error!);
-            _mapper.Map(dto, targetUser);
-            await _userRepository.Update(targetUser);
-            return Successful();
-        }
-        public async Task<Result> DeleteUser(int id, string userId)
-        {
-            var targetUser = await _userRepository.GetById(id);
-            if (targetUser == null)
-                return Unsuccessful(["NotFound"]);
-            var permission = await CanManageUser(targetUser, userId);
-            if (!permission.IsSuccess)
-                return Unsuccessful(permission.Error!);
-
-            var identityUser = await _userManager.FindByIdAsync(targetUser.UserId);
-            if (identityUser == null)
-                return Unsuccessful(["AccountNotFound"]);
-
-            var deletedAccount = await _userManager.DeleteAsync(identityUser);
-            if (!deletedAccount.Succeeded)
-                return Unsuccessful(["AccountDeletionFailed"]);
-
-            //await _userRepository.Delete(targetUser);
-            return Successful();
-        }
-        public async Task<ResultOfT<UserListDto>> GetByNationalId(string nationalId, string userId)
-        {
-            var targetUser = await _userRepository.GetByNationalId(nationalId);
-            if (targetUser == null)
-                return UnsuccessfulResult<UserListDto>(["NotFound"]);
-
-            var permission = await CanManageUser(targetUser, userId);
+            var permission = await CanManageUser(targetUser, requestingUserId);
             if (!permission.IsSuccess)
                 return UnsuccessfulResult<UserListDto>(permission.Error!);
 
-            var identityUser = await _userManager.FindByIdAsync(targetUser.UserId);
-
-            if (identityUser == null)
-                return UnsuccessfulResult<UserListDto>(["AccountNotFound"]);
-
-            var roles = await _userManager.GetRolesAsync(identityUser);
-
+            var roles = await _userManager.GetRolesAsync(targetUser);
             var userDto = _mapper.Map<UserListDto>(targetUser);
             userDto.Role = roles.FirstOrDefault() ?? "Unknown";
 
             return SuccessfulResult(userDto);
         }
+        public async Task<Result> UpdateUser(UserDto dto, string targetUserId, string requestingUserId)
+        {
+            var targetUser = await _userRepository.GetById(targetUserId);
+            if (targetUser == null) return Unsuccessful(["NotFound"]);
+
+            var permission = await CanManageUser(targetUser, requestingUserId);
+            if (!permission.IsSuccess)
+                return Unsuccessful(permission.Error!);
+
+            var validationResult = await Validation(dto, _validationsUser);
+            if (!validationResult.IsSuccess)
+                return Unsuccessful(validationResult.Error!);
+
+            var duplicateResult = await CheckingDuplicates(dto.NationalId, targetUserId);
+            if (!duplicateResult.IsSuccess)
+                return Unsuccessful(duplicateResult.Error!);
+
+            _mapper.Map(dto, targetUser);
+            await _userRepository.Update(targetUser);
+            return Successful();
+        }
+        public async Task<Result> DeleteUser(string targetUserId, string requestingUserId)
+        {
+            var targetUser = await _userRepository.GetById(targetUserId);
+            if (targetUser == null)
+                return Unsuccessful(["NotFound"]);
+
+            var permission = await CanManageUser(targetUser, requestingUserId);
+            if (!permission.IsSuccess)
+                return Unsuccessful(permission.Error!);
+
+            var deletedAccount = await _userManager.DeleteAsync(targetUser);
+            if (!deletedAccount.Succeeded)
+                return Unsuccessful(["AccountDeletionFailed"]);
+
+            return Successful();
+        }
+        public async Task<ResultOfT<UserListDto>> GetByNationalId(string nationalId, string requestingUserId)
+        {
+            var targetUser = await _userRepository.GetByNationalId(nationalId);
+            if (targetUser == null)
+                return UnsuccessfulResult<UserListDto>(["NotFound"]);
+
+            var permission = await CanManageUser(targetUser, requestingUserId);
+            if (!permission.IsSuccess)
+                return UnsuccessfulResult<UserListDto>(permission.Error!);
+
+            var role = (await _userManager.GetRolesAsync(targetUser)).FirstOrDefault();
+
+            var userDto = _mapper.Map<UserListDto>(targetUser);
+            userDto.Role = role ?? "Unknown";
+
+            return SuccessfulResult(userDto);
+        }
         public async Task<ResultOfT<AuthTokenDto>> Register(RegisterDto dto)
         {
-            var validationResult = await _validationsRegister.ValidateAsync(dto);
-            if (validationResult.IsValid)
-            {
-                var user = _mapper.Map<IdentityUser>(dto);
-                var createAccount = await _userManager.CreateAsync(user, dto.Password);
-                if (!createAccount.Succeeded) return UnsuccessfulResult<AuthTokenDto>(["RegisterFailed"]);
+            var validationResult = await this.Validation(dto, _validationsRegister);
+            if (!validationResult.IsSuccess)
+                return UnsuccessfulResult<AuthTokenDto>(validationResult.Error!);
 
-                var addRole = await _userManager.AddToRoleAsync(user, "User");
-                if (!addRole.Succeeded)
-                    return UnsuccessfulResult<AuthTokenDto>(["RoleAssignmentFailed"]);
+            var createUser = await this.CreateUserAccount(dto);
+            if (!createUser.IsSuccess)
+                return UnsuccessfulResult<AuthTokenDto>(createUser.Error!);
 
-                var role = await _roleManager.FindByNameAsync("User");
-                var claims = await _roleManager.GetClaimsAsync(role!);
-                claims.Add(new Claim(ClaimTypes.Role, "User"));
+            var getUserClaim = await this.GetUserClaims(createUser.Data!);
+            if (!getUserClaim.IsSuccess)
+                return UnsuccessfulResult<AuthTokenDto>(getUserClaim.Error!);
 
-                var accessToken = _tokenService.GenerateToken(user.Id, claims);
-                return await RefreshToken(user.Id, accessToken);
-            }
-            return UnsuccessfulResult<AuthTokenDto>(
-                validationResult.Errors.Select(e => e.ErrorMessage).ToList()
-            );
+            var createUserSession = await this.CreateUserSession(createUser.Data!, getUserClaim.Data!);
+            if (!createUserSession.IsSuccess)
+                return UnsuccessfulResult<AuthTokenDto>(createUserSession.Error!);
+            return SuccessfulResult(createUserSession.Data!);
         }
         public async Task<ResultOfT<AuthTokenDto>> Login(LoginDto dto)
         {
-            var validationResult = await ValidationLogin(dto);
+            var validationResult = await Validation(dto, _validationsLogin);
             if (!validationResult.IsSuccess)
                 return UnsuccessfulResult<AuthTokenDto>(validationResult.Error!);
 
             var user = await _userManager.FindByEmailAsync(dto.Email);
             if (user == null)
                 return UnsuccessfulResult<AuthTokenDto>(["NotFound"]);
+
             var checkPassword = await _userManager.CheckPasswordAsync(user, dto.Password);
             if (!checkPassword)
                 return UnsuccessfulResult<AuthTokenDto>(["IncorrectPassword"]);
-            var roleClaims = new List<Claim>();
-            var rolesUser = await _userManager.GetRolesAsync(user);
-            foreach (var roleName in rolesUser)
-            {
-                var role = await _roleManager.FindByNameAsync(roleName);
-                var claims = await _roleManager.GetClaimsAsync(role!);
-                roleClaims.Add(new Claim(ClaimTypes.Role, roleName));
-                roleClaims.AddRange(claims);
-            }
-            var accessToken = _tokenService.GenerateToken(user.Id, roleClaims);
-            return await RefreshToken(user.Id, accessToken);
+
+            var getUserClaim = await this.GetUserClaims(user);
+            if (!getUserClaim.IsSuccess)
+                return UnsuccessfulResult<AuthTokenDto>(getUserClaim.Error!);
+
+            var createUserSession = await this.CreateUserSession(user, getUserClaim.Data!);
+            if (!createUserSession.IsSuccess)
+                return UnsuccessfulResult<AuthTokenDto>(createUserSession.Error!);
+            return SuccessfulResult(createUserSession.Data!);
         }
         public async Task<Result> AssignRole(AssignRoleDto dto)
         {
             var user = await _userManager.FindByIdAsync(dto.UserId);
             if (user == null) return Unsuccessful(["NotFound"]);
-            var existRole = await _roleManager.RoleExistsAsync(dto.RoleName);
-            if (!existRole) return Unsuccessful(["RoleNotFound"]);
-            var roles = await _userManager.GetRolesAsync(user);
-            if (dto.RoleName != "Admin" && dto.RoleName != "User")
-                return Unsuccessful(["InvalidRole"]);
-            if (roles.Contains("Manager")) return Unsuccessful(["CannotChangeManagerRole"]);
-            var removeRoles = await _userManager.RemoveFromRolesAsync(user, roles);
-            if (!removeRoles.Succeeded) return Unsuccessful(["RemovingFailed"]);
-            var addNewRole = await _userManager.AddToRoleAsync(user, dto.RoleName);
-            if (!addNewRole.Succeeded) return Unsuccessful(["AddingFailed"]);
+
+            var currentRole = (await _userManager.GetRolesAsync(user)).FirstOrDefault();
+            if (currentRole == "Manager") return Unsuccessful(["CannotChangeManagerRole"]);
+
+            if (!this.IsAssignableRole(dto.RoleName)) return Unsuccessful(["InvalidRole"]);
+
+            if (dto.RoleName == currentRole) return Successful();
+
+            var changeUserRole = await this.ChangeUserRole(user, currentRole!, dto.RoleName);
+            if (!changeUserRole.IsSuccess) return Unsuccessful(changeUserRole.Error!);
+
             return Successful();
         }
         public async Task<ResultOfT<AuthTokenDto>> TokenRenewal(RefreshTokenDto dto)
         {
-            var token = _tokenService.HashRefreshToken(dto.Token);
-            var refreshToken = await _userRepository.ExistRefreshToken(token);
-            if (refreshToken == null) return UnsuccessfulResult<AuthTokenDto>(["Invalid"]);
-            else if (refreshToken.Revoked != null) return UnsuccessfulResult<AuthTokenDto>(["Revoked"]);
-            else if (refreshToken.Expires <= DateTimeOffset.UtcNow) return UnsuccessfulResult<AuthTokenDto>(["Expired"]);
+            var userToken = await this.GetValidUserToken(dto.Token);
+            if(!userToken.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(userToken.Error!);
+            var session = userToken.Data;
 
-            var tokenOwner = await _userManager.FindByIdAsync(refreshToken.UserId);
+            var tokenOwner = await _userManager.FindByIdAsync(session!.UserId);
             if (tokenOwner == null) return UnsuccessfulResult<AuthTokenDto>(["NotFound"]);
-            var roles = await _userManager.GetRolesAsync(tokenOwner!);
-            var claims = new List<Claim>();
-            foreach (var role in roles)
-            {
-                var roleUser = await _roleManager.FindByNameAsync(role);
-                var calimsRole = await _roleManager.GetClaimsAsync(roleUser!);
-                claims.Add(new Claim(ClaimTypes.Role, role));
-                claims.AddRange(calimsRole);
-            }
-            await _userRepository.RevokeRefreshToken(refreshToken.Token);
-            var newAccessToken = _tokenService.GenerateToken(refreshToken.UserId, claims);
-            return await RefreshToken(refreshToken.UserId, newAccessToken);
+
+            var getUserClaim = await this.GetUserClaims(tokenOwner);
+            if (!getUserClaim.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(getUserClaim.Error!);
+
+            var renewSessionTokens = await this.RenewSessionTokens(session!, getUserClaim.Data!);
+            if(!renewSessionTokens.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(renewSessionTokens.Error!);
+
+            return SuccessfulResult(renewSessionTokens.Data!);
         }
-        public async Task<bool> TokenRevocation(RefreshTokenDto dto)
+        public async Task<ResultOfT<bool>> TokenRevocation(RefreshTokenDto dto)
         {
-            var hashToken = _tokenService.HashRefreshToken(dto.Token);
-            var refreshToken = await _userRepository.ExistRefreshToken(hashToken);
-            if (refreshToken == null || refreshToken.Revoked != null || refreshToken.Expires <= DateTimeOffset.UtcNow) return false;
-            await _userRepository.RevokeRefreshToken(hashToken);
-            return true;
+            var userToken = await this.GetValidUserToken(dto.Token);
+            if (!userToken.IsSuccess) return UnsuccessfulResult<bool>(userToken.Error!);
+            var session = userToken.Data;
+
+            await _userRepository.RevokeUserToken(session!);
+            return SuccessfulResult(true);
         }
 
 
-        private async Task<Result> CanManageUser(UserInformation targetUser, string userId)
+        private async Task<Result> CanManageUser(ApplicationUser targetUser, string requestingUserId)
         {
-            var currentUser = await _userManager.FindByIdAsync(userId);
-            if (currentUser == null)
+            var requestingUser = await _userManager.FindByIdAsync(requestingUserId);
+            if (requestingUser == null)
                 return Unsuccessful(["NotFound"]);
 
-            var currentRoles = await _userManager.GetRolesAsync(currentUser);
-
-            if (currentRoles.Contains("Manager"))
-                return Successful();
-            if (currentRoles.Contains("Admin"))
+            var requestingUserRole = (await _userManager.GetRolesAsync(requestingUser)).FirstOrDefault();
+            switch (requestingUserRole)
             {
-                var targetAccount = await _userManager.FindByIdAsync(targetUser.UserId);
-                if (targetAccount == null)
-                    return Unsuccessful(["AccountNotFound"]);
-                var targetRoles = await _userManager.GetRolesAsync(targetAccount);
-                if (targetRoles.Contains("User"))
+                case "Manager":
                     return Successful();
-                return Unsuccessful(["Forbidden"]);
-            }
-            if (currentRoles.Contains("User"))
-            {
-                if (targetUser.UserId == userId)
-                    return Successful();
-                return Unsuccessful(["Forbidden"]);
+                case "Admin":
+                    {
+                        var targetRole = (await _userManager.GetRolesAsync(targetUser)).FirstOrDefault();
+                        if (targetRole == "User")
+                            return Successful();
+                    }
+                    break;
+                case "User":
+                    {
+                        if (targetUser.Id == requestingUserId)
+                            return Successful();
+                    }
+                    break;
             }
             return Unsuccessful(["Forbidden"]);
         }
-        private async Task<ResultOfT<AuthTokenDto>> RefreshToken(string userId, string accessToken)
+        private async Task<ResultOfT<ApplicationUser>> CreateUserAccount(RegisterDto dto)
         {
+            var userAccount = _mapper.Map<ApplicationUser>(dto);
+            var createAccount = await _userManager.CreateAsync(userAccount, dto.Password);
+            if (!createAccount.Succeeded) return UnsuccessfulResult<ApplicationUser>(["RegisterFailed"]);
+
+            var addRole = await _userManager.AddToRoleAsync(userAccount, "User");
+            if (!addRole.Succeeded)
+            {
+                await _userManager.DeleteAsync(userAccount);
+                return UnsuccessfulResult<ApplicationUser>(["RoleAssignmentFailed"]);
+            }
+            return SuccessfulResult(userAccount);
+        }
+        private async Task<ResultOfT<List<Claim>>> GetUserClaims(ApplicationUser user)
+        {
+            var roles = await _userManager.GetRolesAsync(user);
+
+            var role = await _roleManager.FindByNameAsync(roles.FirstOrDefault()!);
+            if (role == null) return UnsuccessfulResult<List<Claim>>(["RoleNotFound"]);
+
+            var claims = await _roleManager.GetClaimsAsync(role);
+            var userClaims = claims.ToList();
+
+            userClaims.Add(new Claim(ClaimTypes.Role, role.Name!));
+            return SuccessfulResult(userClaims);
+        }
+        private async Task<ResultOfT<AuthTokenDto>> CreateUserSession(ApplicationUser user, List<Claim> claims)
+        {
+            var accessToken = _tokenService.GenerateAccessToken(user.Id, claims);
             var refreshToken = _tokenService.GenerateRefreshToken();
             var hashRefreshToken = _tokenService.HashRefreshToken(refreshToken);
+            var sessionId = Guid.NewGuid();
 
-            var refreshTokenEntity = new RefreshToken
+            var date = DateTimeOffset.UtcNow;
+
+            var userToken = new ApplicationUserToken
             {
-                Token = hashRefreshToken,
-                UserId = userId,
-                Expires = DateTimeOffset.UtcNow.AddDays(7),
-                Revoked = null
+                UserId = user.Id,
+                LoginProvider = "UserManagement",
+                Value = hashRefreshToken,
+                Name = sessionId.ToString(),
+                SessionId = sessionId,
+                AccessTokenJti = accessToken.Jti,
+                RefreshTokenExpiresAt = date.AddDays(7),
+                CreatedAt = date,
+                RevokedAt = null
             };
-            await _userRepository.AddRefreshToken(refreshTokenEntity);
+            await _userRepository.AddUserToken(userToken);
 
             var tokenDto = new AuthTokenDto
             {
-                AccessToken = accessToken,
+                AccessToken = accessToken.AccessToken,
                 RefreshToken = refreshToken
             };
             return SuccessfulResult<AuthTokenDto>(tokenDto);
         }
-        private async Task<Result> CheckingDuplicates(string nationalId, string email, int? id)
+        private bool IsAssignableRole(string roleName)
+        {
+            return roleName == "Admin" || roleName == "User";
+        }
+        private async Task<Result> ChangeUserRole(ApplicationUser user, string currentRole, string newRole)
+        {
+            var removeRole = await _userManager.RemoveFromRoleAsync(user, currentRole!);
+            if (!removeRole.Succeeded) return Unsuccessful(["RemovingFailed"]);
+
+            var addNewRole = await _userManager.AddToRoleAsync(user, newRole);
+            if (!addNewRole.Succeeded) return Unsuccessful(["AddingFailed"]);
+
+            return Successful();
+        }
+        private async Task<ResultOfT<ApplicationUserToken>> GetValidUserToken(string refreshToken)
+        {
+            var refreshTokenHash = _tokenService.HashRefreshToken(refreshToken);
+
+            var userToken = await _userRepository.GetUserTokenByRefreshTokenHash(refreshTokenHash);
+            if (userToken == null) return UnsuccessfulResult<ApplicationUserToken>(["Invalid"]);
+            if (userToken.RevokedAt != null) return UnsuccessfulResult<ApplicationUserToken>(["Revoked"]);
+            if (userToken.RefreshTokenExpiresAt <= DateTimeOffset.UtcNow) return UnsuccessfulResult<ApplicationUserToken>(["Expired"]);
+
+            return SuccessfulResult(userToken);
+        }
+        private async Task<ResultOfT<AuthTokenDto>> RenewSessionTokens(ApplicationUserToken session, List<Claim> claims)
+        {
+            var newAccessToken = _tokenService.GenerateAccessToken(session.UserId, claims);
+            var newRefreshToken = _tokenService.GenerateRefreshToken();
+            var newHashRefreshToken = _tokenService.HashRefreshToken(newRefreshToken);
+
+            session.Value = newHashRefreshToken;
+            session.AccessTokenJti = newAccessToken.Jti;
+            session.RefreshTokenExpiresAt = DateTimeOffset.UtcNow.AddDays(7);
+            session.RevokedAt = null;
+
+            await _userRepository.SaveChangesAsync();
+
+            var authToken = new AuthTokenDto
+            {
+                AccessToken = newAccessToken.AccessToken,
+                RefreshToken = newRefreshToken
+            };
+
+            return SuccessfulResult(authToken);
+        }
+        private async Task<Result> CheckingDuplicates(string nationalId, string? id)
         {
             var duplicateNationalId = await _userRepository.ExistsByNationalId(nationalId, id);
-            var duplicateEmail = await _userRepository.ExistsByEmail(email, id);
-
-            if (duplicateNationalId && duplicateEmail)
-                return Unsuccessful(["NationalIdAndEmail"]);
 
             if (duplicateNationalId)
                 return Unsuccessful(["NationalId"]);
 
-            if (duplicateEmail)
-                return Unsuccessful(["Email"]);
-
             return Successful();
         }
-        private async Task<Result> ValidationLogin(LoginDto dto)
+        private async Task<Result> Validation<T>(T dto, IValidator<T> validator)
         {
-            var validationResult = await _validationsLogin.ValidateAsync(dto);
+            var validationResult = await validator.ValidateAsync(dto);
             if (!validationResult.IsValid)
                 return Unsuccessful(validationResult.Errors.Select(e => e.ErrorMessage).ToList());
             return Successful();

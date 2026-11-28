@@ -6,17 +6,16 @@ namespace UserManagement.Application.Interfaces
 {
     public interface IUserService
     {
-        public Task<ResultOfT<UserInformation>> CreateUser(CreateUserDto dto, string userId);
-        public Task<ResultOfT<List<UserListDto>>> ReadAllUser(string userId);
-        public Task<ResultOfT<UserInformation?>> ReadOneUser(int id, string userId);
-        public Task<Result> UpdateUser(CreateUserDto dto, int id, string userId);
-        public Task<Result> DeleteUser(int id, string userId);
+        public Task<ResultOfT<ApplicationUser>> CreateUser(UserDto dto, string userId);
+        public Task<ResultOfT<List<UserListDto>>> ReadAllUser(string userId, string role);
+        public Task<ResultOfT<UserListDto?>> ReadOneUser(string id, string userId);
+        public Task<Result> UpdateUser(UserDto dto, string id, string userId);
+        public Task<Result> DeleteUser(string id, string userId);
         public Task<ResultOfT<UserListDto?>> GetByNationalId(string nationalId, string userId);
         public Task<ResultOfT<AuthTokenDto>> Register(RegisterDto dto);
         public Task<ResultOfT<AuthTokenDto>> Login(LoginDto dto);
         public Task<Result> AssignRole(AssignRoleDto dto);
         public Task<ResultOfT<AuthTokenDto>> TokenRenewal(RefreshTokenDto dto);
-        public Task<bool> TokenRevocation(RefreshTokenDto dto);
-
+        public Task<ResultOfT<bool>> TokenRevocation(RefreshTokenDto dto);
     }
 }

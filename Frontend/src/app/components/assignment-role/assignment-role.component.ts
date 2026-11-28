@@ -13,11 +13,11 @@ export class AssignmentRole {
   private activatedRoute = inject(ActivatedRoute);
   private service = inject(UserService);
   private router = inject(Router);
-  id: number | null = null;
+  id: string = '';
   userId: string | null = null;
 
   labels: string[] = ['firstName', 'lastName', 'nationalId'];
-  options: string[] = ['', 'Admin', 'User'];
+  options: string[] = ['Admin', 'User'];
   assigntRoleForm: FormGroup = new FormGroup({
     firstName: new FormControl(''),
     lastName: new FormControl(''),
@@ -25,16 +25,17 @@ export class AssignmentRole {
     role: new FormControl('', [Validators.required]),
   });
   ngOnInit() {
-    var routeId = this.activatedRoute.snapshot.paramMap.get('id');
+    var routeId = this.activatedRoute.snapshot.paramMap.get('targetUserId');
     if (routeId != null) {
-      this.id = Number(routeId);
+      this.id = routeId;
       this.service.getUserById(this.id).subscribe({
         next: (res) => {
-          this.userId = res.userId;
+          this.userId = res.id;
           this.assigntRoleForm.patchValue({
             firstName: res.firstName,
             lastName: res.lastName,
             nationalId: res.nationalId,
+            role: res.role,
           });
         },
         error: (err) => console.error(err),
@@ -47,7 +48,7 @@ export class AssignmentRole {
         this.service
           .assignRole({
             roleName: this.assigntRoleForm.value.role,
-            userId: this.userId,
+            userId: this.id,
           })
           .subscribe({
             next: () => this.router.navigate(['/mainlayout/users']),

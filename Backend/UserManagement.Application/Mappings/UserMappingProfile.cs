@@ -1,7 +1,6 @@
 ﻿using AutoMapper;
 using UserManagement.Application.DTO;
 using UserManagement.Domain;
-using Microsoft.AspNetCore.Identity;
 
 namespace UserManagement.Application.Mappings
 {
@@ -9,10 +8,10 @@ namespace UserManagement.Application.Mappings
     {
         public UserMappingProfile()
         {
-            CreateMap<CreateUserDto, UserInformation>();
-            CreateMap<RegisterDto, IdentityUser>()
+            CreateMap<UserDto, ApplicationUser>();
+            CreateMap<RegisterDto, ApplicationUser>()
                 .ForMember(u => u.UserName, opt => opt.MapFrom(u => u.Email));
-            CreateMap<UserInformation, UserListDto>();
+            CreateMap<ApplicationUser, UserListDto>();
         }
     }
 }
