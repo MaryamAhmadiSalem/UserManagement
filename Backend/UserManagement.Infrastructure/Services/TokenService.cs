@@ -14,15 +14,16 @@ namespace UserManagement.Infrastructure.Services
         private readonly SigningCredentials _credentials;
         private readonly string _issuer;
         private readonly string _audience;
+        private readonly int _expirationMinutes;
         public TokenService(IConfiguration configuration)
         {
-            IConfiguration _configuration = configuration;
-            var secretKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT key is missing.");
+            var secretKey = configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT key is missing.");
             var keyBytes = Encoding.UTF8.GetBytes(secretKey);
             var securityKey = new SymmetricSecurityKey(keyBytes);
             _credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
-            _issuer = _configuration["Jwt:Issuer"]!;
-            _audience = _configuration["Jwt:Audience"]!;
+            _issuer = configuration["Jwt:Issuer"]!;
+            _audience = configuration["Jwt:Audience"]!;
+            _expirationMinutes = int.Parse(configuration["Jwt:ExpirationMinutes"]!);
         }
 
         public GeneratedAccessTokenDto GenerateAccessToken(string userId, IEnumerable<Claim> claims)
@@ -38,7 +39,7 @@ namespace UserManagement.Infrastructure.Services
                issuer: _issuer,
                audience: _audience,
                claims: claim,
-               expires: DateTime.UtcNow.AddMinutes(30),
+               expires: DateTime.UtcNow.AddMinutes(_expirationMinutes),
                signingCredentials: _credentials
             );
             var tokenHandler = new JwtSecurityTokenHandler();

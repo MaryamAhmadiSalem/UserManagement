@@ -45,7 +45,7 @@ namespace UserManagement.Infrastructure.Repository
         {
             return _db.Users.AnyAsync(u => u.NationalId == nationalId && u.Id != id);
         }
-        public async Task<List<UserListDto>> GetUsersWithRoles()
+        public async Task<List<UserListDto>> GetUsersWithRoles(string requestingUserId, string requestingUserRole)
         {
             var usersWithRoles = await (
                 from user in _db.Users
@@ -53,12 +53,15 @@ namespace UserManagement.Infrastructure.Repository
                     on user.Id equals userRole.UserId
                 join role in _db.Roles
                     on userRole.RoleId equals role.Id
+                where
+                     (requestingUserRole == "Manager" && role.Name != "Manager") ||
+                     (requestingUserRole == "Admin" && role.Name == "User") ||
+                     (requestingUserRole == "User" && user.Id == requestingUserId)
                 select new
                 {
                     User = user,
                     Role = role.Name
-                }
-            ).ToListAsync();
+                }).ToListAsync();
 
             var result = usersWithRoles.Select(item =>
             {
@@ -69,7 +72,6 @@ namespace UserManagement.Infrastructure.Repository
 
             return result;
         }
-
 
         public async Task AddUserToken(ApplicationUserToken userToken)
         {
@@ -86,7 +88,7 @@ namespace UserManagement.Infrastructure.Repository
         }
         public async Task<ApplicationUserToken?> GetUserTokenByRefreshTokenHash(string refreshTokenHash)
         {
-            return await _db.UserTokens.SingleOrDefaultAsync(t=>t.Value == refreshTokenHash);
+            return await _db.UserTokens.SingleOrDefaultAsync(t => t.Value == refreshTokenHash);
         }
         public async Task SaveChangesAsync()
         {

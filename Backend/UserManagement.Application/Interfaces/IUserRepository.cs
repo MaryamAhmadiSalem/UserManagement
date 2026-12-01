@@ -11,7 +11,8 @@ namespace UserManagement.Application.Interfaces
         public Task<ApplicationUser> Add(ApplicationUser userInfo);
         public Task<ApplicationUser> Update(ApplicationUser userInfo);
         public Task<bool> ExistsByNationalId(string nationalId, string? id);
-        public Task<List<UserListDto>> GetUsersWithRoles();
+        public Task<List<UserListDto>> GetUsersWithRoles(string requestingUserId, string requestingUserRole);
+
 
         public Task AddUserToken(ApplicationUserToken userToken);
         public Task<ApplicationUserToken?> GetUserTokenBySessionId(Guid sessionId);

@@ -57,25 +57,11 @@ namespace UserManagement.Infrastructure.Services
         }
         public async Task<ResultOfT<List<UserListDto>>> ReadAllUser(string requestinguserId, string requestingUserRole)
         {
-            var usersList = new List<UserListDto>();
-            if (requestingUserRole == "Manager")
-            {
-                var allUsersInfo = await _userRepository.GetUsersWithRoles();
-                usersList.AddRange(allUsersInfo.Where(u => u.Role != "Manager"));
-            }
-            else if (requestingUserRole == "Admin")
-            {
-                var usersInfo = await _userRepository.GetUsersWithRoles();
-                usersList.AddRange(usersInfo.Where(u => u.Role == "User"));
-            }
-            else if (requestingUserRole == "User")
-            {
-                var user = await _userRepository.GetById(requestinguserId);
-                if (user == null) return UnsuccessfulResult<List<UserListDto>>(["NotFound"]);
-                var userInfo = _mapper.Map<UserListDto>(user);
-                userInfo.Role = requestingUserRole;
-                usersList.Add(userInfo);
-            }
+            var usersList = await _userRepository.GetUsersWithRoles(requestinguserId, requestingUserRole);
+
+            if (requestingUserRole == "User" && usersList.Count == 0)
+                return UnsuccessfulResult<List<UserListDto>>(["NotFound"]);
+
             return SuccessfulResult(usersList);
         }
         public async Task<ResultOfT<UserListDto>> ReadOneUser(string targetUserId, string requestingUserId)
@@ -209,7 +195,7 @@ namespace UserManagement.Infrastructure.Services
         public async Task<ResultOfT<AuthTokenDto>> TokenRenewal(RefreshTokenDto dto)
         {
             var userToken = await this.GetValidUserToken(dto.Token);
-            if(!userToken.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(userToken.Error!);
+            if (!userToken.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(userToken.Error!);
             var session = userToken.Data;
 
             var tokenOwner = await _userManager.FindByIdAsync(session!.UserId);
@@ -219,7 +205,7 @@ namespace UserManagement.Infrastructure.Services
             if (!getUserClaim.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(getUserClaim.Error!);
 
             var renewSessionTokens = await this.RenewSessionTokens(session!, getUserClaim.Data!);
-            if(!renewSessionTokens.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(renewSessionTokens.Error!);
+            if (!renewSessionTokens.IsSuccess) return UnsuccessfulResult<AuthTokenDto>(renewSessionTokens.Error!);
 
             return SuccessfulResult(renewSessionTokens.Data!);
         }
@@ -348,10 +334,11 @@ namespace UserManagement.Infrastructure.Services
             var newAccessToken = _tokenService.GenerateAccessToken(session.UserId, claims);
             var newRefreshToken = _tokenService.GenerateRefreshToken();
             var newHashRefreshToken = _tokenService.HashRefreshToken(newRefreshToken);
+            var expire = DateTimeOffset.UtcNow.AddMinutes(60);
 
             session.Value = newHashRefreshToken;
             session.AccessTokenJti = newAccessToken.Jti;
-            session.RefreshTokenExpiresAt = DateTimeOffset.UtcNow.AddDays(7);
+            session.RefreshTokenExpiresAt = expire;
             session.RevokedAt = null;
 
             await _userRepository.SaveChangesAsync();
